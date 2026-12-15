@@ -561,7 +561,33 @@ function App() {
     // Labour excludes timed waits that were actually run (staff work on other things
     // during e.g. a 30-min bake). Reports still show the gross time (totalSec).
     const activeSec = Math.max(0, totalSec - (p.timedRanSec || 0));
-    const labour = (activeSec / 3600) * (p.startedBy?.wage || 0);
+    // One person running several recipes at once is still one person, so their wage is
+    // split across whatever overlapped — labour is never charged twice. Integrate the
+    // person's concurrency across this production's window, counting the other productions
+    // still live plus their already-finished runs that overlapped it. Falls back to plain
+    // active-time labour when we have no start/finish timestamps.
+    const wage = p.startedBy?.wage || 0;
+    let labour;
+    if (p.startedAt && p.finishedAt) {
+      const winStart = p.startedAt, winEnd = p.finishedAt, pid = p.startedBy?.id;
+      const peerWindows = [
+        ...productions.filter((x) => x.id !== p.id && x.startedBy?.id === pid && x.startedAt != null).map((x) => [x.startedAt, winEnd]),
+        ...runs.filter((r) => r.by === p.startedBy?.name && r.at && r.totalSec).map((r) => { const e = Date.parse(r.at); return [e - r.totalSec * 1000, e]; }),
+      ].filter(([s, e]) => e > winStart && s < winEnd);
+      const bset = new Set([winStart, winEnd]);
+      peerWindows.forEach(([s, e]) => [s, e].forEach((t) => { if (t > winStart && t < winEnd) bset.add(t); }));
+      const bs = [...bset].sort((a, b) => a - b);
+      let weightedMs = 0;
+      for (let i = 0; i < bs.length - 1; i++) {
+        const a = bs[i], b = bs[i + 1], mid = (a + b) / 2;
+        const concurrency = 1 + peerWindows.filter(([s, e]) => s <= mid && e > mid).length;
+        weightedMs += (b - a) / concurrency;
+      }
+      const activeFrac = totalSec > 0 ? activeSec / totalSec : 1;
+      labour = (weightedMs / 1000 / 3600) * wage * activeFrac;
+    } else {
+      labour = (activeSec / 3600) * wage;
+    }
     const ingCost = recipeCost(p.recipe, ingredients) * (p.targetQty / p.recipe.yieldKg);
     const deliv = alloc.reduce((sum, { store }) => sum + deliveryCost(locations.find((l) => l.name === store), delivery), 0);
     const thisRun = { id: uid("run"), recipeId: rId, recipe: rName, qty: producedQty, unit: yUnit, by: p.startedBy?.name, totalSec, labour, ingCost, deliv, total: labour + ingCost + deliv, when: whenLabel, at: new Date().toISOString() };
@@ -730,6 +756,7 @@ function App() {
         @keyframes pop{from{transform:scale(.98);opacity:0}to{transform:scale(1);opacity:1}}
         @keyframes ring{0%,100%{transform:scale(1)}50%{transform:scale(1.03)}}
         @keyframes spin{to{transform:rotate(360deg)}}
+        @keyframes ronispulse{0%,100%{opacity:1}50%{opacity:.55}}
         .scr{animation:pop .22s ease}
         input,textarea,select{font-family:inherit}
         /* mobile / tablet */
@@ -773,6 +800,20 @@ function App() {
           .rv-head{grid-template-columns:1fr !important}
         }
       `}</style>
+
+      {/* In-progress tabs stay pinned at the very top on every screen (home, stock, and
+          inside a live production) so staff can run several recipes at once and jump
+          between them, and so an overdue recipe shows its stand-out alert everywhere. */}
+      {user && productions.length > 0 && screen !== "admin" && (
+        <Switcher productions={productions} activeId={activeId} onSwitch={(id) => { setActiveId(id); setScreen("produce"); }} onNew={() => setScreen("home")} />
+      )}
+
+      {!user && productions.length > 0 && (
+        <div style={{ background: C.rustDeep, color: "#fff", padding: "12px 22px", display: "flex", gap: 10, alignItems: "center", justifyContent: "center", fontWeight: 700, fontSize: 15, borderBottom: `1px solid ${C.line}`, animation: "ronispulse 1.3s ease-in-out infinite" }}>
+          <span style={{ fontSize: 18 }}>⚠</span>
+          <span>{productions.length} recipe{productions.length > 1 ? "s" : ""} still in progress{(() => { const names = [...new Set(productions.map((p) => p.startedBy?.name).filter(Boolean))]; return names.length ? ` (${names.join(", ")})` : ""; })()} — sign in to carry on.</span>
+        </div>
+      )}
 
       {screen === "produce" && finishing?._pickQty ? (
         <ProducePage key="draft"
@@ -860,9 +901,6 @@ function App() {
         </Modal>
       )}
 
-      {user?.role === "production" && productions.length > 0 && screen !== "admin" && (
-        <Switcher productions={productions} activeId={activeId} onSwitch={(id) => { setActiveId(id); setScreen("produce"); }} onNew={() => setScreen("home")} />
-      )}
 
       <div style={{ maxWidth: screen === "view" ? "min(96vw,1600px)" : "min(96vw,2100px)", margin: "0 auto", padding: screen === "view" ? "18px clamp(16px,2.5vw,32px) 40px" : "30px clamp(16px,2.5vw,40px) 80px" }}>
         {screen === "view" && viewing && (
@@ -1088,20 +1126,42 @@ function TimerTool({ open, onClose, onAlarm }) {
 function Switcher({ productions, activeId, onSwitch, onNew }) {
   const [, setT] = useState(0);
   useEffect(() => { const i = setInterval(() => setT((x) => x + 1), 1000); return () => clearInterval(i); }, []);
+  // A production is "overdue" once it has been running longer than the recipe's expected
+  // time without being finished — that's the stand-out alert for a recipe left unhandled.
+  const elapsedOf = (p) => Math.floor((Date.now() - (p.startedAt || Date.now())) / 1000);
+  const isOverdue = (p) => p.recipe.expectedSec > 0 && elapsedOf(p) > p.recipe.expectedSec;
+  const overdue = productions.filter(isOverdue);
   return (
-    <div style={{ background: C.card, borderBottom: `1px solid ${C.line}`, padding: "10px 22px", display: "flex", gap: 10, alignItems: "center", overflowX: "auto" }}>
-      <span style={{ color: C.inkSoft, fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, whiteSpace: "nowrap" }}>Live ({productions.length})</span>
-      {productions.map((p) => {
-        const on = p.id === activeId;
-        return (
-          <button key={p.id} onClick={() => onSwitch(p.id)} style={{ background: on ? C.rust : C.cream, color: on ? "#fff" : C.ink, border: `1px solid ${on ? C.rust : C.line}`, borderRadius: 999, padding: "8px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap", display: "flex", gap: 8, alignItems: "center" }}>
-            {p.recipe.name} · {p.targetQty}{p.recipe.yieldUnit}
-            <span style={{ background: on ? "rgba(255,255,255,.25)" : C.line, borderRadius: 999, padding: "2px 8px", fontSize: 11 }}>{p.stepIndex + 1}/{p.recipe.steps.length}</span>
-            <span style={{ background: on ? "rgba(0,0,0,.2)" : C.cream, borderRadius: 999, padding: "2px 8px", fontSize: 11, fontWeight: 700 }}>{fmtClock(Math.floor((Date.now() - (p.startedAt || Date.now())) / 1000))}</span>
-          </button>
-        );
-      })}
-      <button onClick={onNew} style={{ background: "transparent", border: `1.5px dashed ${C.inkSoft}`, color: C.inkSoft, borderRadius: 999, padding: "8px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>+ New</button>
+    <div style={{ borderBottom: `1px solid ${C.line}` }}>
+      {overdue.length > 0 && (
+        <div style={{ background: C.rustDeep, color: "#fff", padding: "10px 22px", display: "flex", gap: 10, alignItems: "center", fontWeight: 700, fontSize: 14, animation: "ronispulse 1.3s ease-in-out infinite" }}>
+          <span style={{ fontSize: 18 }}>⚠</span>
+          <span>
+            {overdue.length === 1
+              ? `${overdue[0].recipe.name} has been going ${fmtClock(elapsedOf(overdue[0]))} — past its ${fmtClock(overdue[0].recipe.expectedSec)} target. Check on it.`
+              : `${overdue.length} recipes are past their target time — check on them.`}
+          </span>
+        </div>
+      )}
+      <div style={{ background: C.card, padding: "10px 22px", display: "flex", gap: 10, alignItems: "center", overflowX: "auto" }}>
+        <span style={{ color: C.inkSoft, fontSize: 12, fontWeight: 700, textTransform: "uppercase", letterSpacing: 1, whiteSpace: "nowrap" }}>Live ({productions.length})</span>
+        {productions.map((p) => {
+          const on = p.id === activeId;
+          const od = isOverdue(p);
+          const bg = on ? C.rust : od ? "#FBE3DD" : C.cream;
+          const bd = on ? C.rust : od ? C.rustDeep : C.line;
+          return (
+            <button key={p.id} onClick={() => onSwitch(p.id)} title={p.startedBy?.name ? `Started by ${p.startedBy.name}` : undefined} style={{ background: bg, color: on ? "#fff" : C.ink, border: `${od && !on ? 2 : 1}px solid ${bd}`, borderRadius: 999, padding: "8px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap", display: "flex", gap: 8, alignItems: "center", animation: od ? "ronispulse 1.3s ease-in-out infinite" : "none" }}>
+              {od && <span style={{ fontSize: 14 }}>⚠</span>}
+              {p.startedBy?.name && <span style={{ background: on ? "rgba(255,255,255,.25)" : C.gold, color: on ? "#fff" : C.ink, borderRadius: 999, padding: "2px 9px", fontSize: 11, fontWeight: 800 }}>{p.startedBy.name}</span>}
+              {p.recipe.name} · {p.targetQty}{p.recipe.yieldUnit}
+              <span style={{ background: on ? "rgba(255,255,255,.25)" : C.line, borderRadius: 999, padding: "2px 8px", fontSize: 11 }}>{p.stepIndex + 1}/{p.recipe.steps.length}</span>
+              <span style={{ background: on ? "rgba(0,0,0,.2)" : od ? C.rustDeep : C.cream, color: on || od ? "#fff" : C.ink, borderRadius: 999, padding: "2px 8px", fontSize: 11, fontWeight: 700 }}>{fmtClock(elapsedOf(p))}</span>
+            </button>
+          );
+        })}
+        <button onClick={onNew} style={{ background: "transparent", border: `1.5px dashed ${C.inkSoft}`, color: C.inkSoft, borderRadius: 999, padding: "8px 14px", fontWeight: 600, fontSize: 13, cursor: "pointer", whiteSpace: "nowrap" }}>+ New</button>
+      </div>
     </div>
   );
 }
