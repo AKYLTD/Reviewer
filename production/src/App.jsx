@@ -368,8 +368,11 @@ function App() {
   // them into state as they arrive (via the RAW setters, so this never writes back to
   // the database). Each batch retries a few times; a batch that keeps failing is
   // skipped so the rest still load.
-  const streamRecipeMedia = async (ids, isCancelled) => {
+  const streamRecipeMedia = async (allIds, isCancelled) => {
     const CHUNK = 6;
+    // Only fetch media we haven't already pulled this session — so a manual "Sync now"
+    // (or the 4-hourly refresh) stays light instead of re-downloading every photo again.
+    const ids = (allIds || []).filter((id) => !hydratedRef.current.has(id));
     for (let i = 0; i < ids.length; i += CHUNK) {
       if (isCancelled()) return;
       const batch = ids.slice(i, i + CHUNK);
