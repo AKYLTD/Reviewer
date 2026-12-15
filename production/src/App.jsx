@@ -1184,6 +1184,7 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
   const [errKind, setErrKind] = useState("wrong"); // "wrong" | "server"
   const [query, setQuery] = useState("");
   const [grp, setGrp] = useState("All"); // menu-group filter on the production home
+  const [infoTab, setInfoTab] = useState(null); // top-right panel: null | "stock" | "recent"
   const [listening, setListening] = useState(false);
   const searchRef = useRef(null);
   // When the search is focused the on-screen keyboard opens and shrinks the viewport.
@@ -1257,7 +1258,18 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
   return (
     <div className="scr">
       <Eyebrow>Production</Eyebrow>
-      <h1 className="display" style={{ fontSize: "clamp(30px,4.4vw,72px)", fontWeight: 800, margin: "0 0 12px", lineHeight: 1.02, overflowWrap: "break-word" }}>What are we <span style={{ color: C.rust }}>making?</span></h1>
+      {/* Heading with the Live stock / recent tabs top-right */}
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 16, flexWrap: "wrap", margin: "0 0 12px" }}>
+        <h1 className="display" style={{ fontSize: "clamp(30px,4.4vw,72px)", fontWeight: 800, margin: 0, lineHeight: 1.02, overflowWrap: "break-word" }}>What are we <span style={{ color: C.rust }}>making?</span></h1>
+        <div style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
+          {[["stock", "Live stock"], ["recent", "My recent productions"]].map(([id, label]) => {
+            const on = infoTab === id;
+            return <button key={id} onClick={() => setInfoTab(on ? null : id)} style={{ background: on ? C.ink : C.card, color: on ? C.cream : C.ink, border: `1.5px solid ${on ? C.ink : C.line}`, borderRadius: 999, padding: "10px 20px", fontSize: "clamp(13px,1.05vw,17px)", fontWeight: 700, cursor: "pointer" }}>{label}</button>;
+          })}
+        </div>
+      </div>
+      {infoTab === "stock" && <div style={{ marginBottom: 14 }}><StockPanel recipes={recipes} storeStock={storeStock} centralStock={centralStock} cpu={cpu} stores={stores} onOpenStock={onOpenStock} onProduce={onProduce} /></div>}
+      {infoTab === "recent" && <div style={{ marginBottom: 14 }}><MyProduction runs={runs} user={user} embedded /></div>}
 
       {/* Search + voice, directly under the heading */}
       <div ref={searchRef} style={{ display: "flex", gap: 10, alignItems: "stretch", scrollMarginTop: 86 }}>
@@ -1280,7 +1292,7 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
         const tile = (r) => (
           <div key={r.id} onClick={() => onPick(r)} style={{ position: "relative", background: C.card, border: `1px solid ${C.line}`, borderRadius: 16, overflow: "hidden", cursor: "pointer", color: C.ink, textAlign: "left", display: "flex", flexDirection: "column" }}>
             {onEditRecipe && <button onClick={(e) => { e.stopPropagation(); onEditRecipe(r); }} title="Edit recipe" style={{ position: "absolute", top: 6, right: 6, zIndex: 2, background: "rgba(255,255,255,.95)", border: `1px solid ${C.line}`, borderRadius: 999, width: 34, height: 34, cursor: "pointer", fontSize: 15, display: "grid", placeItems: "center", boxShadow: "0 2px 6px rgba(0,0,0,.18)" }}>✎</button>}
-            <div style={{ height: "clamp(74px,7vw,120px)", background: r.hero ? `url(${r.hero}) center/cover` : `linear-gradient(135deg,${C.goldSoft},${C.rust})` }} />
+            <div style={{ height: "clamp(90px,8.5vw,150px)", background: r.hero ? `url(${r.hero}) center/cover` : `linear-gradient(135deg,${C.goldSoft},${C.rust})` }} />
             <div style={{ padding: "10px 12px 12px" }}>
               <div className="display" style={{ fontSize: "clamp(15px,1.05vw,21px)", fontWeight: 700, lineHeight: 1.12 }}>{r.name}</div>
               <div style={{ fontSize: "clamp(11px,0.8vw,14px)", color: C.inkSoft, marginTop: 4 }}>{r.steps.length} steps · {r.yieldKg} {r.yieldUnit}</div>
@@ -1312,8 +1324,6 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
           </div>
         );
       })()}
-
-      <HomeInfoTabs user={user} runs={runs} recipes={recipes} storeStock={storeStock} centralStock={centralStock} cpu={cpu} stores={stores} onOpenStock={onOpenStock} onProduce={onProduce} />
     </div>
   );
 }
