@@ -652,8 +652,9 @@ function App() {
   };
 
   const requestSignOut = () => {
-    if (productions.length > 0) { setActiveId(productions[0].id); setScreen("produce"); flash("Finish or stop the live production first"); }
-    else { setUser(null); setScreen("home"); }
+    // Allow switching user even with a live production running — the production stays
+    // live in the switcher so the next person who signs in can pick it up.
+    setUser(null); setScreen("home");
   };
 
   // Open a recipe in the top-level editor (from Production cards / Service Book). Gated by
@@ -735,6 +736,12 @@ function App() {
         .row4{grid-template-columns:1fr 1fr 1fr 1fr}
         .builder-head{display:grid;grid-template-columns:200px 1fr;gap:16px;align-items:start}
         .admin-table-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+        /* recipe tiles on the production home — 6 across on a wall tablet, fewer on smaller screens */
+        .rtiles{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:12px}
+        @media (max-width:1280px){.rtiles{grid-template-columns:repeat(5,minmax(0,1fr))}}
+        @media (max-width:1040px){.rtiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
+        @media (max-width:760px){.rtiles{grid-template-columns:repeat(3,minmax(0,1fr))}}
+        @media (max-width:520px){.rtiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
         @media (max-width: 860px){
           .row3,.row4{grid-template-columns:1fr 1fr}
         }
@@ -790,7 +797,7 @@ function App() {
       <TopBar user={user} voiceOn={voiceOn} voiceSupported={voiceSupported} maxWidth={screen === "view" ? "min(96vw,1600px)" : "min(96vw,2100px)"}
         onToggleVoice={() => setVoiceOn((v) => !v)}
         onHome={() => { if (productions.length && user?.role === "production") { setActiveId(productions[0].id); setScreen("produce"); } else setScreen("home"); }}
-        onAdmin={() => { if (productions.length) { flash("Finish the live production to open admin"); return; } if (user?.role === "admin") { setScreen("admin"); } else { setAdminPrompt(true); } }}
+        onAdmin={() => { if (user?.role === "admin") { setScreen("admin"); } else { setAdminPrompt(true); } }}
         onStock={() => setScreen("stock")}
         onTimer={() => setTimerOpen(true)}
         onSBook={() => { if (hasPerm(user, "sbook")) { setScreen("sbook"); } else { setSbookPrompt(true); } }}
@@ -904,6 +911,17 @@ function App() {
 }
 
 function TopBar({ user, voiceOn, voiceSupported, onToggleVoice, onHome, onAdmin, onStock, onTimer, onSBook, onSignOut, showAdmin, showStock, showSBook, onSync, syncing, lastSync, maxWidth = 1060 }) {
+  // Fullscreen (kiosk): hides the browser's address bar and the device nav bar while active.
+  const toggleFullscreen = () => {
+    const el = document.documentElement, d = document;
+    try {
+      if (!d.fullscreenElement && !d.webkitFullscreenElement) {
+        (el.requestFullscreen || el.webkitRequestFullscreen || el.webkitRequestFullScreen)?.call(el);
+      } else {
+        (d.exitFullscreen || d.webkitExitFullscreen)?.call(d);
+      }
+    } catch { /* not supported — ignore */ }
+  };
   return (
     <div className="topbar" style={{ background: C.cream, borderBottom: `1px solid ${C.line}`, position: "sticky", top: 0, zIndex: 40 }}>
     <div style={{ maxWidth, margin: "0 auto", padding: "15px clamp(16px,3vw,44px)", display: "flex", alignItems: "center", gap: 10 }}>
@@ -926,6 +944,10 @@ function TopBar({ user, voiceOn, voiceSupported, onToggleVoice, onHome, onAdmin,
       <button onClick={onTimer} title="Kitchen timer" style={{ ...pillGhost, flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="8" /><path d="M12 9v4l2 2" /><path d="M9 2h6" /><path d="M12 2v3" /></svg>
         <span className="hide-sm">Timer</span>
+      </button>
+      <button onClick={toggleFullscreen} title="Fullscreen (hide browser bars)" style={{ ...pillGhost, flexShrink: 0, display: "flex", alignItems: "center", gap: 8 }}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3" /><path d="M16 3h3a2 2 0 0 1 2 2v3" /><path d="M8 21H5a2 2 0 0 1-2-2v-3" /><path d="M16 21h3a2 2 0 0 0 2-2v-3" /></svg>
+        <span className="hide-sm">Full</span>
       </button>
       {showSBook && <button onClick={onSBook} style={{ ...pillGhost, flexShrink: 0, borderColor: C.gold, color: C.rustDeep }}>S.Book</button>}
       {showStock && <button onClick={onStock} style={{ ...pillGhost, flexShrink: 0, borderColor: C.go, color: C.go }}>Stock</button>}
@@ -1087,7 +1109,7 @@ function Eyebrow({ children }) {
 
 /* A staff member's own recent production, grouped by day: this week (last 7 days) and the
    7 days before. Collapsed by default. */
-function MyProduction({ runs, user }) {
+function MyProduction({ runs, user, embedded }) {
   const [open, setOpen] = useState(false);
   const mine = (runs || []).filter((r) => r.by && user?.name && r.by === user.name);
   const now = Date.now(), dayMs = 86400000;
@@ -1111,6 +1133,14 @@ function MyProduction({ runs, user }) {
       ))}
     </div>
   );
+  if (embedded) {
+    return (
+      <div style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 14, padding: "4px 20px 16px" }}>
+        {section("This week (last 7 days)", thisWeek)}
+        {section("Previous 7 days", prevWeek)}
+      </div>
+    );
+  }
   return (
     <div style={{ marginTop: 14 }}>
       <button onClick={() => setOpen((o) => !o)} style={{ display: "flex", alignItems: "center", gap: 10, background: C.card, border: `1px solid ${C.line}`, borderRadius: 999, padding: "10px 18px", cursor: "pointer", fontWeight: 700, color: C.ink, fontSize: 15 }}>
@@ -1128,6 +1158,25 @@ function MyProduction({ runs, user }) {
   );
 }
 
+/* Tabbed secondary panel on the production home: live stock + the user's recent work. */
+function HomeInfoTabs({ user, runs, recipes, storeStock, centralStock, cpu, stores, onOpenStock, onProduce }) {
+  const [tab, setTab] = useState("stock");
+  const tabBtn = (id, label) => (
+    <button key={id} onClick={() => setTab(id)} style={{ background: tab === id ? C.ink : C.card, color: tab === id ? C.cream : C.ink, border: `1.5px solid ${tab === id ? C.ink : C.line}`, borderRadius: 999, padding: "11px 22px", fontSize: "clamp(14px,1.1vw,18px)", fontWeight: 700, cursor: "pointer" }}>{label}</button>
+  );
+  return (
+    <div style={{ marginTop: 30 }}>
+      <div style={{ display: "flex", gap: 10, marginBottom: 14, flexWrap: "wrap" }}>
+        {tabBtn("stock", "Live stock")}
+        {tabBtn("recent", "My recent productions")}
+      </div>
+      {tab === "stock"
+        ? <StockPanel recipes={recipes} storeStock={storeStock} centralStock={centralStock} cpu={cpu} stores={stores} onOpenStock={onOpenStock} onProduce={onProduce} />
+        : <MyProduction runs={runs} user={user} embedded />}
+    </div>
+  );
+}
+
 function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, storeStock = {}, centralStock = {}, cpu, stores = [], runs = [], onOpenStock, onProduce, onAdmin, onEditRecipe }) {
   const [pinFor, setPinFor] = useState(null);
   const [pin, setPin] = useState("");
@@ -1136,6 +1185,10 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
   const [query, setQuery] = useState("");
   const [grp, setGrp] = useState("All"); // menu-group filter on the production home
   const [listening, setListening] = useState(false);
+  const searchRef = useRef(null);
+  // When the search is focused the on-screen keyboard opens and shrinks the viewport.
+  // Pull the search bar to the top so the heading scrolls away and results stay visible.
+  const onSearchFocus = () => { setTimeout(() => { try { searchRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }); } catch {} }, 350); };
   // One-shot voice search: tap the mic, say a recipe, it fills the search box.
   const startVoiceSearch = () => {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -1204,20 +1257,17 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
   return (
     <div className="scr">
       <Eyebrow>Production</Eyebrow>
-      <h1 className="display" style={{ fontSize: "clamp(34px,5.4vw,92px)", fontWeight: 800, margin: "0 0 6px", lineHeight: 1.02, overflowWrap: "break-word" }}>What are we <span style={{ color: C.rust }}>making?</span></h1>
-      <p style={{ fontSize: "clamp(17px,1.6vw,26px)", color: C.inkSoft, marginTop: 0, fontWeight: 400 }}>Pick a recipe — start as many as you like and switch between them up top.</p>
-      {user?.role === "production" && <MyProduction runs={runs} user={user} />}
-      <div style={{ marginTop: 18 }}>
-        <StockPanel recipes={recipes} storeStock={storeStock} centralStock={centralStock} cpu={cpu} stores={stores} onOpenStock={onOpenStock} />
-      </div>
-      <div style={{ display: "flex", gap: 10, marginTop: 4, alignItems: "stretch" }}>
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search recipes — type or tap the mic"
-          style={{ flex: 1, background: C.card, border: `1px solid ${C.line}`, borderRadius: 14, padding: "18px 22px", fontSize: "clamp(19px,1.5vw,26px)", color: C.ink }} />
-        {query && <button onClick={() => setQuery("")} title="Clear" style={{ background: C.card, border: `1px solid ${C.line}`, borderRadius: 14, padding: "0 16px", fontSize: 18, color: C.inkSoft, cursor: "pointer" }}>✕</button>}
-        <button onClick={startVoiceSearch} title="Say a recipe"
-          style={{ background: listening ? C.rust : C.card, border: `1px solid ${listening ? C.rust : C.line}`, color: listening ? "#fff" : C.ink, borderRadius: 14, padding: "0 18px", cursor: "pointer", display: "flex", alignItems: "center", gap: 8, fontWeight: 600 }}>
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
-          <span className="hide-sm">{listening ? "Listening…" : "Voice"}</span>
+      <h1 className="display" style={{ fontSize: "clamp(30px,4.4vw,72px)", fontWeight: 800, margin: "0 0 12px", lineHeight: 1.02, overflowWrap: "break-word" }}>What are we <span style={{ color: C.rust }}>making?</span></h1>
+
+      {/* Search + voice, directly under the heading */}
+      <div ref={searchRef} style={{ display: "flex", gap: 10, alignItems: "stretch", scrollMarginTop: 86 }}>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} onFocus={onSearchFocus} placeholder="Search recipes…"
+          style={{ flex: 1, minWidth: 0, background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 14, padding: "15px 20px", fontSize: "clamp(17px,1.4vw,24px)", color: C.ink }} />
+        {query && <button onClick={() => setQuery("")} title="Clear" style={{ background: C.card, border: `1.5px solid ${C.line}`, borderRadius: 14, padding: "0 16px", fontSize: 20, color: C.inkSoft, cursor: "pointer", flexShrink: 0 }}>✕</button>}
+        <button onClick={startVoiceSearch} title="Say the recipe name"
+          style={{ background: listening ? C.rust : C.go, border: "none", color: "#fff", borderRadius: 14, padding: "0 clamp(16px,2vw,28px)", cursor: "pointer", display: "flex", alignItems: "center", gap: 10, fontWeight: 800, fontSize: "clamp(15px,1.3vw,20px)", flexShrink: 0 }}>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="23"/><line x1="8" y1="23" x2="16" y2="23"/></svg>
+          <span>{listening ? "Listening…" : "Say recipe"}</span>
         </button>
       </div>
       {(() => {
@@ -1227,13 +1277,13 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
         const filtered = q ? prod.filter((r) => r.name.toLowerCase().includes(q) || (r.department || "").toLowerCase().includes(q) || (r.category || "").toLowerCase().includes(q)) : prod;
         const groupOf = (r) => MENU_GROUPS.includes(r.department) ? r.department : "Prep";
         const groupsToShow = grp === "All" ? MENU_GROUPS : [grp];
-        const card = (r) => (
-          <div key={r.id} onClick={() => onPick(r)} style={{ position: "relative", background: C.card, border: `1px solid ${C.line}`, borderRadius: 22, padding: 0, overflow: "hidden", cursor: "pointer", color: C.ink, textAlign: "left" }}>
-            {onEditRecipe && <button onClick={(e) => { e.stopPropagation(); onEditRecipe(r); }} title="Edit recipe" style={{ position: "absolute", top: 10, right: 10, zIndex: 2, background: "rgba(255,255,255,.92)", border: `1px solid ${C.line}`, borderRadius: 999, width: 38, height: 38, cursor: "pointer", fontSize: 17, display: "grid", placeItems: "center", boxShadow: "0 2px 6px rgba(0,0,0,.15)" }}>✎</button>}
-            <div style={{ height: "clamp(150px,13vw,220px)", background: r.hero ? `url(${r.hero}) center/cover` : `linear-gradient(135deg,${C.goldSoft},${C.rust})` }} />
-            <div style={{ padding: "18px 22px" }}>
-              <div className="display" style={{ fontSize: "clamp(26px,2vw,38px)", fontWeight: 700 }}>{r.name}</div>
-              <div style={{ fontSize: "clamp(16px,1.2vw,21px)", color: C.inkSoft, marginTop: 5 }}>{r.steps.length} steps · yields {r.yieldKg} {r.yieldUnit}</div>
+        const tile = (r) => (
+          <div key={r.id} onClick={() => onPick(r)} style={{ position: "relative", background: C.card, border: `1px solid ${C.line}`, borderRadius: 16, overflow: "hidden", cursor: "pointer", color: C.ink, textAlign: "left", display: "flex", flexDirection: "column" }}>
+            {onEditRecipe && <button onClick={(e) => { e.stopPropagation(); onEditRecipe(r); }} title="Edit recipe" style={{ position: "absolute", top: 6, right: 6, zIndex: 2, background: "rgba(255,255,255,.95)", border: `1px solid ${C.line}`, borderRadius: 999, width: 34, height: 34, cursor: "pointer", fontSize: 15, display: "grid", placeItems: "center", boxShadow: "0 2px 6px rgba(0,0,0,.18)" }}>✎</button>}
+            <div style={{ height: "clamp(74px,7vw,120px)", background: r.hero ? `url(${r.hero}) center/cover` : `linear-gradient(135deg,${C.goldSoft},${C.rust})` }} />
+            <div style={{ padding: "10px 12px 12px" }}>
+              <div className="display" style={{ fontSize: "clamp(15px,1.05vw,21px)", fontWeight: 700, lineHeight: 1.12 }}>{r.name}</div>
+              <div style={{ fontSize: "clamp(11px,0.8vw,14px)", color: C.inkSoft, marginTop: 4 }}>{r.steps.length} steps · {r.yieldKg} {r.yieldUnit}</div>
             </div>
           </div>
         );
@@ -1253,15 +1303,17 @@ function Home({ user, staff, recipes, ingredients, onSignIn, onPick, verifyPin, 
               const inG = filtered.filter((r) => groupOf(r) === g).sort((a, b) => a.name.localeCompare(b.name));
               if (!inG.length) return null;
               return (
-                <div key={g} style={{ marginTop: 18 }}>
-                  <div className="display" style={{ fontSize: "clamp(22px,2.2vw,32px)", fontWeight: 800, color: C.rust, marginBottom: 12, display: "flex", alignItems: "baseline", gap: 10 }}>{g} <span style={{ fontSize: "0.55em", color: C.inkSoft, fontWeight: 600 }}>{inG.length} recipe{inG.length > 1 ? "s" : ""}</span></div>
-                  <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill,minmax(min(100%,320px),1fr))", gap: 20 }}>{inG.map(card)}</div>
+                <div key={g} style={{ marginTop: 16 }}>
+                  <div className="display" style={{ fontSize: "clamp(19px,1.9vw,28px)", fontWeight: 800, color: C.rust, marginBottom: 10, display: "flex", alignItems: "baseline", gap: 10 }}>{g} <span style={{ fontSize: "0.55em", color: C.inkSoft, fontWeight: 600 }}>{inG.length} recipe{inG.length > 1 ? "s" : ""}</span></div>
+                  <div className="rtiles">{inG.map(tile)}</div>
                 </div>
               );
             })}
           </div>
         );
       })()}
+
+      <HomeInfoTabs user={user} runs={runs} recipes={recipes} storeStock={storeStock} centralStock={centralStock} cpu={cpu} stores={stores} onOpenStock={onOpenStock} onProduce={onProduce} />
     </div>
   );
 }

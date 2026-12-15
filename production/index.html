@@ -7,6 +7,16 @@
          layout (so focused fields aren't hidden); viewport-fit=cover for iPad safe areas. -->
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>Roni's Production Floor</title>
+    <!-- Installed / home-screen launch runs full-screen (no browser bars). The in-app
+         Full button uses the Fullscreen API for the same effect without installing. -->
+    <meta name="theme-color" content="#EDE4D3" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Roni's" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
   </head>
   <body>
     <div id="root"></div>
